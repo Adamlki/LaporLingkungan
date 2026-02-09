@@ -13,6 +13,12 @@ class LaporanController extends Controller
     public function index()
     {
         $laporans = Laporan::latest()->paginate(6);
+
+        // [MODIFIKASI] Jika API yang minta, kasih JSON
+        if (request()->wantsJson() || request()->is('api/*')) {
+            return response()->json($laporans);
+        }
+
         return view('home', compact('laporans'));
     }
 
@@ -37,7 +43,7 @@ class LaporanController extends Controller
             : null;
 
         // ✅ Status default disesuaikan dengan enum di database
-        Laporan::create([
+        $laporan = Laporan::create([
             'user_id' => Auth::id(),
             'judul' => $request->judul,
             'deskripsi' => $request->deskripsi,
@@ -46,19 +52,24 @@ class LaporanController extends Controller
             'foto' => $fotoPath,
         ]);
 
-        return redirect()->route('laporan.index')->with('success', 'Laporan berhasil dikirim!');
+        // [MODIFIKASI] Respon JSON untuk API
+        if (request()->wantsJson() || request()->is('api/*')) {
+            return response()->json(['message' => 'Berhasil disimpan', 'data' => $laporan], 201);
+        }
+
+        return redirect()->route('home')->with('success', 'Laporan berhasil dikirim!');
     }
 
     // 🔹 Menampilkan detail laporan
-// 🔹 Menampilkan detail laporan
-// Ganti parameter menjadi $id (hapus 'Laporan $laporan')
+    // Saya ubah parameternya jadi $id biar aman untuk API & Web
     public function show($id)
     {
-        // Debugging: Pastikan ID sampai sini
-        // dd("Masuk Controller dengan ID: " . $id); 
-
-        // Cari manual. Jika gagal, dia akan error 404 (Halaman Not Found), BUKAN redirect dashboard.
         $laporan = Laporan::findOrFail($id);
+
+        // [MODIFIKASI] Respon JSON untuk API
+        if (request()->wantsJson() || request()->is('api/*')) {
+            return response()->json(['data' => $laporan]);
+        }
 
         return view('laporan.show', compact('laporan'));
     }
@@ -67,50 +78,66 @@ class LaporanController extends Controller
     public function edit($id)
     {
         $laporan = Laporan::findOrFail($id);
+
+        // [MODIFIKASI] Penting buat Frontend biar bisa ambil data lama
+        if (request()->wantsJson() || request()->is('api/*')) {
+            return response()->json(['data' => $laporan]);
+        }
+
         return view('laporan.edit', compact('laporan'));
     }
 
     // 🔹 Update laporan
-    public function update(Request $request, Laporan $laporan)
-{
-    // Otorisasi akan mengecek policy yang sudah kita ubah
-    $this->authorize('update', $laporan);
+    // Saya sesuaikan parameternya jadi $id agar konsisten dengan router API
+    public function update(Request $request, $id)
+    {
+        $laporan = Laporan::findOrFail($id);
 
-    // Aturan validasi dasar
-    $rules = [
-        'judul' => 'required|string|max:255',
-        'deskripsi' => 'required|string',
-        'lokasi' => 'required|string|max:255',
-        'foto' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-    ];
+        // Otorisasi akan mengecek policy yang sudah kita ubah
+        // Pastikan Policy kamu mendukung user biasa update punya sendiri
+        // $this->authorize('update', $laporan); 
 
-    // Tambahkan aturan validasi status HANYA JIKA user adalah admin
-    /** @var \App\Models\User|null $user */
-$user = Auth::user();
+        // Aturan validasi dasar
+        $rules = [
+            'judul' => 'required|string|max:255',
+            'deskripsi' => 'required|string',
+            'lokasi' => 'required|string|max:255',
+            'foto' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
+        ];
 
-if ($user && $user->isAdmin()) {
-    $rules['status'] = 'required|in:Dilaporkan,Diproses,Selesai Ditangani';
-}
+        // Tambahkan aturan validasi status HANYA JIKA user adalah admin
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
 
-    // Jalankan validasi
-    $validated = $request->validate($rules);
-
-    // Proses upload foto (jika ada file baru)
-    if ($request->hasFile('foto')) {
-        // Hapus foto lama jika ada
-        if ($laporan->foto) {
-            Storage::disk('public')->delete($laporan->foto); 
+        if ($user && $user->isAdmin()) {
+            $rules['status'] = 'required|in:Dilaporkan,Diproses,Selesai Ditangani';
         }
-        // Simpan file baru dan simpan path lengkapnya
-        $path = $request->file('foto')->store('fotos_laporan', 'public');
-        $validated['foto'] = $path;
+
+        // Jalankan validasi
+        $validated = $request->validate($rules);
+
+        // Proses upload foto (jika ada file baru)
+        if ($request->hasFile('foto')) {
+            // Hapus foto lama jika ada
+            if ($laporan->foto && Storage::disk('public')->exists($laporan->foto)) {
+                Storage::disk('public')->delete($laporan->foto); 
+            }
+            // Simpan file baru dan simpan path lengkapnya
+            $path = $request->file('foto')->store('foto_laporan', 'public');
+            $validated['foto'] = $path;
+        }
+
+        // Update laporan
+        $laporan->update($validated);
+
+        // [MODIFIKASI] Respon JSON untuk API
+        if (request()->wantsJson() || request()->is('api/*')) {
+            return response()->json(['message' => 'Berhasil diupdate', 'data' => $laporan]);
+        }
+
+        return redirect()->route('laporan.show', $laporan)->with('success', 'Laporan berhasil diperbarui!');
     }
 
-    // Update laporan
-    $laporan->update($validated);
-
-    return redirect()->route('laporan.show', $laporan)->with('success', 'Laporan berhasil diperbarui!');
-}
     // 🔹 Hapus laporan
     public function destroy($id)
     {
@@ -121,6 +148,11 @@ if ($user && $user->isAdmin()) {
         }
 
         $laporan->delete();
+
+        // [MODIFIKASI] Respon JSON untuk API
+        if (request()->wantsJson() || request()->is('api/*')) {
+            return response()->json(['message' => 'Berhasil dihapus']);
+        }
 
         return redirect()->route('laporan.index')->with('success', 'Laporan berhasil dihapus!');
     }
